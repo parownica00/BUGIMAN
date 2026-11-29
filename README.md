@@ -10,7 +10,7 @@ Wyszukiwarka filmów i seriali oparta o TMDB (polskie opisy, plakaty, oceny), kt
 5. Otwórz addon: poprosi o hasło do kluczy API i sam uzupełni klucz TMDB. W ustawieniach wpisz login i hasło TB7.
 
 ## Jak działa
-- Menu: wyszukiwanie filmów i seriali, **kategorie** (western, horror, komedia...; w każdej: popularne / najwyżej oceniane / najnowsze), listy „na topie”, „popularne” i „najwyżej oceniane”, bezpośrednie wyszukiwanie w TB7, pliki na koncie, stan transferu.
+- Menu: wyszukiwanie filmów i seriali (z **historią**: ostatnie 30 fraz osobno dla filmów, seriali i TB7; usuwanie z menu kontekstowego), **kategorie** (western, horror, komedia...; w każdej: popularne / najwyżej oceniane / najnowsze), listy „na topie”, „popularne” i „najwyżej oceniane”, bezpośrednie wyszukiwanie w TB7, pliki na koncie, stan transferu.
 - Po wybraniu tytułu dodatek szuka w TB7 po polskim i oryginalnym tytule z rokiem (dla seriali `SxxEyy`), filtruje wyniki (nazwa pliku musi zaczynać się od tytułu, a zaraz po nim musi być rok, odcinek albo jakość, więc dla „Wonder” nie pokaże „Wonder Woman”), sortuje je wg jakości i rozmiaru oraz oznacza wersję (Lektor, Dubbing, Napisy).
 - Szczegóły tytułu: opis z reżyserią i obsadą, **Obsada i ekipa** (zdjęcia, role; aktor → jego filmografia), **Zwiastun** z YouTube (najpierw polski). Te same opcje są w menu kontekstowym na liście filmów, a ekran Informacje w Kodi pokazuje obsadę i przycisk zwiastunu.
 - **Bufor startowy** (Ustawienia → Odtwarzanie): film startuje w pauzie, aż zbierze się 30/60/120 s zapasu, potem rusza sam. Anuluj = odtwarzaj od razu.

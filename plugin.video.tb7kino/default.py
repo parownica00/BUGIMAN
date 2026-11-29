@@ -324,10 +324,84 @@ def play_trailer(kind, tmdb_id):
     xbmc.Player().play(youtube_url(key))
 
 
-def do_search(kind):
-    q = ARGS.get('q') or xbmcgui.Dialog().input('Szukaj ' + ('filmu' if kind == 'movie' else 'serialu'))
+# ---- historia wyszukiwania ------------------------------------------------------------
+HISTORY = os.path.join(PROFILE, 'history.json')
+HISTORY_MAX = 30
+HISTORY_KINDS = {'movie': 'filmu', 'tv': 'serialu', 'raw': 'w TB7'}
+
+
+def history_load():
+    try:
+        with open(HISTORY, encoding='utf-8') as f:
+            data = json.load(f)
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+def history_save(data):
+    try:
+        os.makedirs(PROFILE, exist_ok=True)
+        with open(HISTORY, 'w', encoding='utf-8') as f:
+            json.dump(data, f, ensure_ascii=False)
+    except Exception as e:
+        log('nie zapisano historii: %r' % e, xbmc.LOGWARNING)
+
+
+def history_add(kind, q):
+    q = ' '.join((q or '').split())
     if not q:
-        return xbmcplugin.endOfDirectory(HANDLE, succeeded=False)
+        return
+    data = history_load()
+    items = [x for x in data.get(kind, []) if x.lower() != q.lower()]
+    data[kind] = ([q] + items)[:HISTORY_MAX]
+    history_save(data)
+
+
+def history_remove(kind, q=None):
+    data = history_load()
+    data[kind] = [] if q is None else [x for x in data.get(kind, []) if x != q]
+    history_save(data)
+
+
+def search_action(kind):
+    return 'raw_search' if kind == 'raw' else 'search'
+
+
+def search_menu(kind):
+    """Folder wyszukiwania: 'Nowe wyszukiwanie' + ostatnio szukane frazy."""
+    add('[B]+ Nowe wyszukiwanie %s[/B]' % HISTORY_KINDS[kind], u(action='search_new', kind=kind))
+    items = history_load().get(kind, [])
+    for q in items:
+        ctx = [('Usuń z historii', 'RunPlugin(%s)' % u(action='history_del', kind=kind, q=q)),
+               ('Wyczyść całą historię', 'RunPlugin(%s)' % u(action='history_del', kind=kind))]
+        add('[COLOR gray]ostatnio:[/COLOR] %s' % q, u(action=search_action(kind), kind=kind, q=q), ctx=ctx)
+    if items:
+        add('[COLOR gray]Wyczyść historię[/COLOR]', u(action='history_del', kind=kind), folder=False)
+    xbmcplugin.endOfDirectory(HANDLE, cacheToDisc=False)
+
+
+def search_new(kind):
+    q = xbmcgui.Dialog().input('Szukaj ' + HISTORY_KINDS[kind])
+    xbmcplugin.endOfDirectory(HANDLE, succeeded=False, cacheToDisc=False)
+    if q and q.strip():
+        history_add(kind, q)
+        xbmc.executebuiltin('Container.Update(%s)' % u(action=search_action(kind), kind=kind, q=q.strip()))
+
+
+def history_del(kind, q=None):
+    if q is None and not xbmcgui.Dialog().yesno(NAME, 'Wyczyścić całą historię wyszukiwania %s?'
+                                                % HISTORY_KINDS.get(kind, '')):
+        return
+    history_remove(kind, q)
+    xbmc.executebuiltin('Container.Refresh')
+
+
+def do_search(kind):
+    q = ARGS.get('q')
+    if not q:
+        return search_menu(kind)
+    history_add(kind, q)
     page = int(ARGS.get('page', 1))
     list_results(kind, meta().search(kind, q, page),
                  u(action='search', kind=kind, q=q, page=page + 1))
@@ -476,9 +550,10 @@ def sources(tmdb_id, season=None, episode=None):
 
 
 def raw_search():
-    q = ARGS.get('q') or xbmcgui.Dialog().input('Fraza do wyszukania w TB7')
+    q = ARGS.get('q')
     if not q:
-        return xbmcplugin.endOfDirectory(HANDLE, succeeded=False)
+        return search_menu('raw')
+    history_add('raw', q)
     try:
         rows = tb7().search(q, max_pages=8)
     except TB7Error as e:
@@ -708,6 +783,10 @@ def router():
             do_search(ARGS['kind'])
         elif a == 'list':
             do_list(ARGS['kind'], ARGS['name'])
+        elif a == 'search_new':
+            search_new(ARGS.get('kind', 'movie'))
+        elif a == 'history_del':
+            history_del(ARGS.get('kind', 'movie'), ARGS.get('q'))
         elif a == 'genres':
             show_genres(ARGS['kind'])
         elif a == 'genre':
