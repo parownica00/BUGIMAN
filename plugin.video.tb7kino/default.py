@@ -477,10 +477,67 @@ def titles_for(d, kind):
     return out
 
 
+# ---- pamięć list wyników ---------------------------------------------------------------
+# Po Stop Kodi ponownie wywołuje addon, żeby odświeżyć listę, z której uruchomiono film.
+# Bez pamięci addon szukałby od nowa w TB7 (kilkanaście-kilkadziesiąt sekund czarnego ekranu).
+SRC_CACHE = os.path.join(PROFILE, 'lists_cache.json')
+SRC_TTL = 30 * 60
+SRC_MAX = 40
+
+
+def cache_load():
+    try:
+        with open(SRC_CACHE, encoding='utf-8') as f:
+            data = json.load(f)
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+def cache_get(key):
+    if ARGS.get('refresh') == '1':
+        return None
+    entry = cache_load().get(key)
+    if entry and time.time() - entry.get('time', 0) < SRC_TTL:
+        return entry
+    return None
+
+
+def cache_put(key, value):
+    data = {k: v for k, v in cache_load().items() if time.time() - v.get('time', 0) < SRC_TTL}
+    value['time'] = time.time()
+    data[key] = value
+    if len(data) > SRC_MAX:
+        for k in sorted(data, key=lambda k: data[k]['time'])[:len(data) - SRC_MAX]:
+            data.pop(k, None)
+    try:
+        os.makedirs(PROFILE, exist_ok=True)
+        with open(SRC_CACHE, 'w', encoding='utf-8') as f:
+            json.dump(data, f)
+    except Exception as e:
+        log('nie zapisano pamięci list: %r' % e, xbmc.LOGWARNING)
+
+
+def cache_drop(key):
+    data = cache_load()
+    if data.pop(key, None) is not None:
+        try:
+            with open(SRC_CACHE, 'w', encoding='utf-8') as f:
+                json.dump(data, f)
+        except Exception:
+            pass
+
+
+def refresh_item(key):
+    add('[COLOR gray]↻ Odśwież listę z TB7[/COLOR]', u(action='list_refresh', key=key), folder=False)
+
+
 def sources(tmdb_id, season=None, episode=None):
     kind = 'tv' if season else 'movie'
+    key = 'src:%s:%s:%s' % (tmdb_id, season or '', episode or '')
+    cached = cache_get(key)
     m = meta()
-    d = m.details(kind, tmdb_id)
+    d = cached['d'] if cached else m.details(kind, tmdb_id)
     titles = titles_for(d, kind)
     year = (d.get('release_date') or d.get('first_air_date') or '')[:4]
     imdb = d.get('imdb_id') or d.get('external_ids', {}).get('imdb_id')
@@ -491,25 +548,33 @@ def sources(tmdb_id, season=None, episode=None):
     else:
         queries = ['%s %s' % (t, year) for t in titles[:2]] + titles[:1]
 
-    try:
-        c = tb7()
-        found, seen = [], set()
-        dlg = xbmcgui.DialogProgress()
-        dlg.create(NAME, 'Szukam w TB7...')
-        for i, q in enumerate(queries):
-            if dlg.iscanceled():
-                break
-            dlg.update(int(100 * i / len(queries)), 'Szukam: ' + q)
-            for r in c.search(q):
-                if r['url'] not in seen:
-                    seen.add(r['url'])
-                    found.append(r)
-        dlg.close()
-        lib = [x for x in c.library() if not x['expired']]
-        mine = bought_load()
-        left = c.account_info()
-    except TB7Error as e:
-        return error(str(e))
+    mine = bought_load()
+    if cached:
+        found, lib, left, ratings = cached['found'], cached['lib'], cached['left'], cached['ratings']
+    else:
+        try:
+            c = tb7()
+            found, seen = [], set()
+            dlg = xbmcgui.DialogProgress()
+            dlg.create(NAME, 'Szukam w TB7...')
+            for i, q in enumerate(queries):
+                if dlg.iscanceled():
+                    break
+                dlg.update(int(100 * i / len(queries)), 'Szukam: ' + q)
+                for r in c.search(q):
+                    if r['url'] not in seen:
+                        seen.add(r['url'])
+                        found.append(r)
+            dlg.close()
+            lib = [{'filename': x['filename'], 'url_name': x['url_name']}
+                   for x in c.library() if not x['expired']]
+            left = c.account_info()
+        except TB7Error as e:
+            return error(str(e))
+        ratings = ['TMDB %.1f' % (d.get('vote_average') or 0)]
+        for k, v in m.omdb_ratings(imdb).items():
+            ratings.append('%s %s' % (k, v))
+        cache_put(key, {'d': d, 'found': found, 'lib': lib, 'left': left, 'ratings': ratings})
 
     min_mb = int(setting('min_size_mb') or 0)
     found = [r for r in found if r['size_mb'] >= min_mb]
@@ -518,9 +583,6 @@ def sources(tmdb_id, season=None, episode=None):
     found.sort(key=lambda r: (match.quality(r['filename'])[1], r['size_mb']), reverse=True)
 
     # nagłówek z opisem i ocenami
-    ratings = ['TMDB %.1f' % (d.get('vote_average') or 0)]
-    for k, v in m.omdb_ratings(imdb).items():
-        ratings.append('%s %s' % (k, v))
     plot = describe(d, ratings)
     head_title = titles[0] + (' %s' % ('S%02dE%02d' % (int(season), int(episode))) if season else ' (%s)' % year)
     base_info = full_info(d, {'title': titles[0], 'plot': plot, 'imdb': imdb, 'tmdb': tmdb_id,
@@ -546,6 +608,7 @@ def sources(tmdb_id, season=None, episode=None):
     if not found:
         add('[I]Brak pasujących plików - spróbuj „Szukaj bezpośrednio w TB7”[/I]',
             u(action='raw_search', q=titles[0]), folder=True)
+    refresh_item(key)
     end('videos')
 
 
@@ -554,15 +617,22 @@ def raw_search():
     if not q:
         return search_menu('raw')
     history_add('raw', q)
-    try:
-        rows = tb7().search(q, max_pages=8)
-    except TB7Error as e:
-        return error(str(e))
+    key = 'raw:%s' % q.lower()
+    cached = cache_get(key)
+    if cached:
+        rows = cached['rows']
+    else:
+        try:
+            rows = tb7().search(q, max_pages=8)
+        except TB7Error as e:
+            return error(str(e))
+        cache_put(key, {'rows': rows})
     rows.sort(key=lambda r: r['size_mb'], reverse=True)
     for r in rows:
         add('%s  [COLOR gray]%s | %s[/COLOR]' % (r['filename'], r['size'], r['host']),
             u(action='play', link=r['url'], size=r['size'], name=r['filename']),
             folder=False, playable=True, info={'title': r['filename']})
+    refresh_item(key)
     end('videos')
 
 
@@ -783,6 +853,9 @@ def router():
             do_search(ARGS['kind'])
         elif a == 'list':
             do_list(ARGS['kind'], ARGS['name'])
+        elif a == 'list_refresh':
+            cache_drop(ARGS.get('key', ''))
+            xbmc.executebuiltin('Container.Refresh')
         elif a == 'search_new':
             search_new(ARGS.get('kind', 'movie'))
         elif a == 'history_del':
