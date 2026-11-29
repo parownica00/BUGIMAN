@@ -481,8 +481,25 @@ def titles_for(d, kind):
 # Po Stop Kodi ponownie wywołuje addon, żeby odświeżyć listę, z której uruchomiono film.
 # Bez pamięci addon szukałby od nowa w TB7 (kilkanaście-kilkadziesiąt sekund czarnego ekranu).
 SRC_CACHE = os.path.join(PROFILE, 'lists_cache.json')
-SRC_TTL = 30 * 60
+SRC_TTL = 6 * 3600     # lista plików ważna 6 h (film może trwać dłużej niż godzinę)
 SRC_MAX = 40
+AFTER_STOP = 15         # przez tyle sekund po zakończeniu filmu addon nie łączy się z siecią
+
+
+def just_stopped():
+    """Czy Kodi właśnie wraca z odtwarzania (wtedy ponownie wywołuje addon, by odświeżyć listę)."""
+    win = xbmcgui.Window(10000)
+    if win.getProperty('tb7kino.playing'):
+        if xbmc.getCondVisibility('Player.HasMedia'):
+            return True
+        # film się skończył, a usługa jeszcze tego nie zapisała - zapisujemy sami
+        win.clearProperty('tb7kino.playing')
+        win.setProperty('tb7kino.stopped_at', str(time.time()))
+        return True
+    try:
+        return time.time() - float(win.getProperty('tb7kino.stopped_at') or 0) < AFTER_STOP
+    except ValueError:
+        return False
 
 
 def cache_load():
@@ -498,9 +515,16 @@ def cache_get(key):
     if ARGS.get('refresh') == '1':
         return None
     entry = cache_load().get(key)
-    if entry and time.time() - entry.get('time', 0) < SRC_TTL:
-        return entry
+    if entry and (time.time() - entry.get('time', 0) < SRC_TTL or just_stopped()):
+        return entry  # po Stop także starszy wpis: powrót ma być natychmiastowy
     return None
+
+
+def offline_placeholder(key_url, what):
+    """Po Stop nie ma listy w pamięci: zamiast łączyć się z TB7 (czarny ekran), pokaż przycisk."""
+    log('po Stop brak %s w pamięci - pokazuję przycisk zamiast szukać' % what)
+    add('[B]↻ Pokaż %s[/B]  [COLOR gray](szuka w TB7)[/COLOR]' % what, key_url)
+    end('videos')
 
 
 def cache_put(key, value):
@@ -536,6 +560,9 @@ def sources(tmdb_id, season=None, episode=None):
     kind = 'tv' if season else 'movie'
     key = 'src:%s:%s:%s' % (tmdb_id, season or '', episode or '')
     cached = cache_get(key)
+    if not cached and just_stopped():
+        return offline_placeholder(u(action='sources', tmdb=tmdb_id, season=season or '',
+                                     episode=episode or '', refresh=1), 'listę plików')
     m = meta()
     d = cached['d'] if cached else m.details(kind, tmdb_id)
     titles = titles_for(d, kind)
@@ -619,6 +646,8 @@ def raw_search():
     history_add('raw', q)
     key = 'raw:%s' % q.lower()
     cached = cache_get(key)
+    if not cached and just_stopped():
+        return offline_placeholder(u(action='raw_search', q=q, refresh=1), 'wyniki z TB7')
     if cached:
         rows = cached['rows']
     else:
@@ -637,11 +666,19 @@ def raw_search():
 
 
 def library():
-    try:
-        files = tb7().library()
-    except TB7Error as e:
-        return error(str(e))
-    files.sort(key=lambda f: (f['expired'], -(f['expires_at'].timestamp() if f['expires_at'] else 0)))
+    cached = cache_get('lib') if (just_stopped() and ARGS.get('refresh') != '1') else None
+    if cached:
+        files = cached['files']
+    elif just_stopped() and ARGS.get('refresh') != '1':
+        return offline_placeholder(u(action='library', refresh=1), 'pliki na koncie')
+    else:
+        try:
+            files = tb7().library()
+        except TB7Error as e:
+            return error(str(e))
+        files = [dict(f, expires_at=f['expires_at'].timestamp() if f['expires_at'] else 0) for f in files]
+        cache_put('lib', {'files': files})
+    files.sort(key=lambda f: (f['expired'], -(f['expires_at'] or 0)))
     for f in files:
         if f['expired']:
             label = '[COLOR gray]%s[/COLOR]  [COLOR red]wygasł %s - kliknij, by pobrać ponownie[/COLOR]' % (
@@ -844,8 +881,15 @@ def error(msg):
     xbmcplugin.endOfDirectory(HANDLE, succeeded=False)
 
 
+LISTINGS = ('search', 'list', 'seasons', 'episodes', 'sources', 'cast', 'person', 'genres', 'genre',
+            'raw_search', 'library')
+
+
 def router():
     a = ARGS.get('action')
+    t0 = time.time()
+    if a in ('sources', 'raw_search', 'library'):
+        log('LISTA %s: start%s' % (a, ' (powrót po Stop)' if just_stopped() else ''))
     try:
         if not a:
             root()
@@ -900,11 +944,15 @@ def router():
             ADDON.openSettings()
     except ValueError as e:  # brak klucza TMDB itp.
         xbmcgui.Dialog().ok(NAME, str(e))
-        if a in ('search', 'list', 'seasons', 'episodes', 'sources', 'cast', 'person', 'genres', 'genre'):
+        if a in LISTINGS:
             xbmcplugin.endOfDirectory(HANDLE, succeeded=False)
     except Exception as e:
-        xbmc.log('[%s] %r' % (NAME, e), xbmc.LOGERROR)
+        log('BŁĄD w %s po %.1fs: %r' % (a, time.time() - t0, e), xbmc.LOGERROR)
+        if a in LISTINGS:
+            xbmcplugin.endOfDirectory(HANDLE, succeeded=False)
         notify('Błąd: %s' % e, xbmcgui.NOTIFICATION_ERROR)
+    if a in ('sources', 'raw_search', 'library'):
+        log('LISTA %s: gotowa po %.1fs' % (a, time.time() - t0))
 
 
 if __name__ == '__main__':

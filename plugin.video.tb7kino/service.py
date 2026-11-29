@@ -4,6 +4,7 @@ import json
 import os
 import sys
 import threading
+import time
 from urllib.parse import parse_qsl
 
 import xbmc
@@ -71,6 +72,7 @@ class PlayerWatch(xbmc.Player):
             evlog.write('ZATRZYMANY przez użytkownika przy %s' % self.where())
         self.active = False
         WIN.clearProperty(PROP + 'playing')
+        WIN.setProperty(PROP + 'stopped_at', str(time.time()))
 
     def onPlayBackEnded(self):
         if self.active:
@@ -79,12 +81,14 @@ class PlayerWatch(xbmc.Player):
                                          if early else 'KONIEC filmu', self.where()))
         self.active = False
         WIN.clearProperty(PROP + 'playing')
+        WIN.setProperty(PROP + 'stopped_at', str(time.time()))
 
     def onPlayBackError(self):
         if self.active:
             evlog.write('!!! BŁĄD ODTWARZACZA Kodi przy %s' % self.where())
         self.active = False
         WIN.clearProperty(PROP + 'playing')
+        WIN.setProperty(PROP + 'stopped_at', str(time.time()))
 
 
 KODI_OPTIONS = ('verifypeer', 'connection', 'seekable', 'noshout')

@@ -141,12 +141,12 @@ class TB7:
     # ---- wyszukiwanie ------------------------------------------------------
     def search(self, query, max_pages=5):
         html = self.s.post(BASE + 'mojekonto/szukaj', data={'search': query, 'type': '1'},
-                           timeout=45).text
+                           timeout=25).text
         rows = parse_rows(html)
         pages = re.search(r'class="page-list"(.+?)</div>', html, re.S | re.I)
         n = len(re.findall('href=', pages.group(1))) if pages else 1
         for p in range(2, min(n, max_pages) + 1):
-            rows += parse_rows(self.s.get(BASE + 'mojekonto/szukaj/%d' % p, timeout=30).text)
+            rows += parse_rows(self.s.get(BASE + 'mojekonto/szukaj/%d' % p, timeout=20).text)
         seen, out = set(), []
         for r in rows:
             if r['url'] not in seen and r['filename'].lower().endswith(VIDEO_EXT):
