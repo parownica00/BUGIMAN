@@ -826,13 +826,18 @@ def start_playback(stream, name, state='ok'):
         path = via_proxy(stream, name)
     log('ODTWARZAM: %s | serwer: %s | %s' % (name, host, 'przez proxy' if path.startswith('http://127.0.0.1') else 'BEZ proxy'))
     xbmcgui.Window(10000).setProperty('tb7kino.playing', name or '1')
-    xbmcplugin.setResolvedUrl(HANDLE, True, xbmcgui.ListItem(path=path))
+    li = xbmcgui.ListItem(path=path)
+    try:
+        li.setContentLookup(False)  # jak FanFilm: bez dodatkowego zapytania HEAD przed startem
+    except Exception:
+        pass
+    xbmcplugin.setResolvedUrl(HANDLE, True, li)
     buffer.prebuffer(prebuffer_seconds(), NAME)
 
 
 def via_proxy(stream, name):
     """Kieruje odtwarzanie przez lokalne proxy, które wznawia zerwane połączenia."""
-    if setting('use_proxy') == 'false':
+    if setting('use_proxy2') != 'true':
         return stream
     win = xbmcgui.Window(10000)
     port = win.getProperty('tb7kino.port')

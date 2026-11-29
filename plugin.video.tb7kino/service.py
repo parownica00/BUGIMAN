@@ -107,14 +107,12 @@ def notify(msg, error=True):
 
 
 def tune_kodi_network():
-    """Jednorazowo: Kodi ma czekać na dane zamiast zamykać film po 20 s bez danych."""
-    if xbmcaddon.Addon().getSetting('use_proxy') == 'false':
-        return
+    """Przywraca fabryczne ustawienia sieci Kodi (jak FanFilm), usuwając to, co dopisał addon."""
     try:
-        if buffer.ensure_network():
-            log('zapisano ustawienia sieci w advancedsettings.xml')
+        if buffer.restore_network():
+            log('przywrócono fabryczne ustawienia sieci Kodi')
             xbmcgui.Dialog().notification(
-                'TB7 Kino', 'Zaktualizowano ustawienia sieci - zrestartuj Kodi raz',
+                'TB7 Kino', 'Przywrócono ustawienia sieci Kodi - zrestartuj Kodi raz',
                 xbmcgui.NOTIFICATION_INFO, 10000)
     except Exception as e:
         log('ustawienia sieci: %r' % (e,))

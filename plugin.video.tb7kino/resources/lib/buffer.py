@@ -184,7 +184,39 @@ def setup_cache(addon_name):
     dlg.ok(addon_name, 'Zapisano. Zrestartuj Kodi, żeby nowy bufor zaczął działać.')
 
 
-# ---- cierpliwe połączenia sieciowe Kodi (advancedsettings.xml) --------------------
+# ---- przywrócenie fabrycznych ustawień sieci Kodi ------------------------------------
+# Wersje 1.0.9-1.1.5 dopisywały do advancedsettings.xml curlretries=10, curlclienttimeout=30
+# (i wcześniej curllowspeedtime=300). Po Stop Kodi mógł wtedy ponawiać połączenie przez
+# kilka minut (czarny ekran). Jak FanFilm - zostawiamy Kodi jego domyślne ustawienia.
+OURS = {'curlretries': '10', 'curlclienttimeout': '30', 'curllowspeedtime': '300'}
+
+
+def restore_network(path=None):
+    """Usuwa z advancedsettings.xml wartości dopisane przez addon. True, gdy plik się zmienił."""
+    path = path or xbmcvfs.translatePath('special://userdata/advancedsettings.xml')
+    if not os.path.exists(path):
+        return False
+    with open(path, encoding='utf-8') as f:
+        xml = f.read()
+    original = xml
+    net = re.search(r'<network>(.*?)</network>', xml, re.S)
+    if not net:
+        return False
+    body = net.group(1)
+    for tag, value in OURS.items():
+        body = re.sub(r'\s*<%s>\s*%s\s*</%s>' % (tag, value, tag), '', body)
+    if body.strip():
+        xml = xml.replace(net.group(0), '<network>%s</network>' % body)
+    else:
+        xml = re.sub(r'\s*<network>.*?</network>', '', xml, count=1, flags=re.S)
+    if xml == original:
+        return False
+    with open(path, 'w', encoding='utf-8') as f:
+        f.write(xml)
+    return True
+
+
+# ---- (nieużywane od 1.1.6) cierpliwe połączenia sieciowe Kodi -----------------------
 NETWORK = {
     'curlclienttimeout': '30',   # s na nawiązanie połączenia (domyślnie 10)
     'curlretries': '10',         # ponowne próby po błędzie sieci (domyślnie 2)
