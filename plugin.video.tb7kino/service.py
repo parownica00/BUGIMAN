@@ -110,7 +110,7 @@ def tune_kodi_network():
         if buffer.ensure_network():
             log('zapisano ustawienia sieci w advancedsettings.xml')
             xbmcgui.Dialog().notification(
-                'TB7 Kino', 'Zrestartuj Kodi raz, żeby filmy się nie zamykały przy zerwaniu sieci',
+                'TB7 Kino', 'Zaktualizowano ustawienia sieci - zrestartuj Kodi raz',
                 xbmcgui.NOTIFICATION_INFO, 10000)
     except Exception as e:
         log('ustawienia sieci: %r' % (e,))

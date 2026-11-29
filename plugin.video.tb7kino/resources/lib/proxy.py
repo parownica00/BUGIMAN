@@ -24,7 +24,9 @@ urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 CHUNK = 64 * 1024
 DEAD = (401, 403, 404, 410)
 START_ATTEMPTS = 3      # pierwsze otwarcie pliku: szybki błąd zamiast długiego kółka
-MAX_WAIT = 15 * 60      # tyle proxy czeka na powrót połączenia w trakcie filmu (s)
+MAX_WAIT = 15 * 60      # tyle proxy czeka na powrót INTERNETU w trakcie filmu (s)
+DEAD_WAIT = 45          # martwy link (błąd HTTP także po wymianie linku): krócej (s)
+EOF = 'eof'             # serwer mówi, że dalej nie ma danych (416) - koniec, nie czekamy
 RESOLVE_EVERY = 60      # co ile sekund nieudanych prób pobrać nowy link z konta (s)
 NOTIFY_AFTER = 8        # po ilu sekundach przerwy pokazać "czekam na połączenie" (s)
 PASS_HEADERS = ('Last-Modified', 'ETag')
@@ -95,6 +97,10 @@ class Stream:
             self.last_error = type(e).__name__
             self.log('%s -> %r' % (headers['Range'], e))
             return None
+        if r.status_code == 416:  # prośba o dane za końcem pliku
+            r.close()
+            self.last_error = 'HTTP 416'
+            return EOF
         if r.status_code in (200, 206) and not (r.status_code == 200 and start > 0):
             if 'text/html' in (r.headers.get('Content-Type') or '').lower() and self.size:
                 r.close()  # strona błędu zamiast dalszej części pliku
@@ -113,6 +119,8 @@ class Stream:
         """Kilka szybkich prób (start odtwarzania)."""
         for attempt in range(attempts):
             r = self.try_open(start, end)
+            if r is EOF:
+                raise UpstreamError('poza końcem pliku')
             if r is not None:
                 return r
             if attempt == 1 and time.time() - self.last_resolve > 5:
@@ -125,12 +133,18 @@ class Stream:
         """Czeka na powrót połączenia (do MAX_WAIT), dopóki Kodi trzyma połączenie."""
         t0, delay, warned = time.time(), 1.0, False
         while True:
+            if self.size is not None and start >= self.size:
+                return EOF
             r = self.try_open(start, end)
+            if r is EOF:
+                return EOF
             if r is not None:
                 if warned and notify:
                     notify('Połączenie wróciło - odtwarzam dalej', False)
                 return r
             waited = time.time() - t0
+            if self.last_error.startswith(('HTTP', 'strona')) and waited > DEAD_WAIT:
+                raise UpstreamError('link nie działa (%s)' % self.last_error)
             if waited > MAX_WAIT:
                 raise UpstreamError('brak połączenia od %d min' % (MAX_WAIT // 60))
             if not warned and waited >= NOTIFY_AFTER and notify:
@@ -249,6 +263,10 @@ class Handler(BaseHTTPRequestHandler):
                                             self._client_gone, self.server.notify)
                     except UpstreamError as e:
                         self.server.log('koniec czekania od bajtu %d: %s' % (pos, e))
+                        r = None
+                        break
+                    if r is EOF:
+                        self.server.log('koniec pliku przy bajcie %d' % pos)
                         r = None
                         break
                     it = r.iter_content(CHUNK)

@@ -187,9 +187,11 @@ def setup_cache(addon_name):
 # ---- cierpliwe połączenia sieciowe Kodi (advancedsettings.xml) --------------------
 NETWORK = {
     'curlclienttimeout': '30',   # s na nawiązanie połączenia (domyślnie 10)
-    'curllowspeedtime': '300',   # s bez danych, zanim Kodi zerwie odtwarzanie (domyślnie 20)
     'curlretries': '10',         # ponowne próby po błędzie sieci (domyślnie 2)
 }
+# 1.0.9 ustawiała curllowspeedtime=300: Kodi zawieszał się do 5 min na czarnym ekranie po Stop,
+# gdy akurat czekał na dane. Tę wartość usuwamy (Kodi wraca do domyślnych 20 s).
+REMOVE_IF = {'curllowspeedtime': '300'}
 
 
 def ensure_network(path=None):
@@ -213,6 +215,8 @@ def ensure_network(path=None):
             body = body.replace(current.group(0), '<%s>%s</%s>' % (tag, value, tag))
         else:
             body = body.rstrip() + '\n        <%s>%s</%s>\n    ' % (tag, value, tag)
+    for tag, value in REMOVE_IF.items():
+        body = re.sub(r'\s*<%s>\s*%s\s*</%s>' % (tag, value, tag), '', body)
     block = '<network>%s</network>' % body
     if net:
         xml = xml.replace(net.group(0), block)
